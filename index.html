@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17251f">
+<title>Sif AI</title>
+<style>
+:root{color-scheme:dark;--bg:#101813;--panel:#19251e;--panel2:#202e26;--line:#34483a;--text:#f0eee5;--muted:#aeb8aa;--accent:#b7c99a;--user:#344a3b}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#26372b 0,#101813 58%);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:820px;margin:auto;min-height:100vh;display:flex;flex-direction:column;padding:20px 14px}
+header{display:flex;align-items:center;gap:12px;padding:8px 4px 18px;border-bottom:1px solid var(--line)}
+.logo{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:#2e4033;color:#d9e3c9;font-family:Georgia,serif;font-size:22px;border:1px solid #61745c}
+h1{font:500 21px Georgia,serif;margin:0;letter-spacing:.4px}.sub{color:var(--muted);font-size:12px}
+.status{margin-left:auto;font-size:11px;color:var(--muted);text-align:right}
+#status{color:var(--accent)}
+#chat{flex:1;display:flex;flex-direction:column;gap:12px;padding:20px 0;overflow-y:auto}
+.msg{max-width:88%;padding:12px 14px;border:1px solid var(--line);border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot{align-self:flex-start;background:var(--panel);border-bottom-left-radius:5px}
+.user{align-self:flex-end;background:var(--user);border-color:#506650;border-bottom-right-radius:5px}
+.who{font-size:10px;color:var(--muted);margin-bottom:4px;letter-spacing:.5px}
+.welcome{color:var(--muted);font-size:13px;text-align:center;margin:auto 0}
+form{display:flex;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;min-height:48px;max-height:130px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--text);padding:13px;font:inherit;outline:none}
+textarea:focus{border-color:var(--accent)}
+button{border:0;border-radius:13px;background:var(--accent);color:#172019;padding:0 18px;font-weight:700;font-size:14px}
+button:disabled{opacity:.5}
+.foot{color:var(--muted);font-size:11px;text-align:center;padding:10px 0 0}
+.smallbtn{background:transparent;border:1px solid var(--line);color:var(--muted);padding:6px 10px;font-size:11px;margin-left:8px}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="logo">S</div>
+ <div><h1>Sif AI</h1><div class="sub">ruang ngobrol sederhana</div></div>
+ <div class="status">MODEL <span id="status">belum dimuat</span><br><button class="smallbtn" id="clear" type="button">Hapus chat</button></div>
+</header>
+<section id="chat" aria-live="polite">
+ <div class="welcome" id="welcome">Hai. Model AI akan dimuat di browser HP-mu saat pertama kali digunakan.<br>Perlu internet dan ruang penyimpanan untuk unduhan awal.</div>
+</section>
+<form id="form">
+ <textarea id="input" rows="1" placeholder="Tulis pesan..." autocomplete="off"></textarea>
+ <button id="send" type="submit">Kirim</button>
+</form>
+<div class="foot">AI lokal di browser · Tidak memakai API key atau tagihan API · Balasan dapat lambat dan kualitas bahasa Indonesia terbatas</div>
+</main>
+<script type="module">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2';
+
+const MODEL = 'onnx-community/SmolLM2-360M-ONNX';
+const chat = document.getElementById('chat');
+const form = document.getElementById('form');
+const input = document.getElementById('input');
+const send = document.getElementById('send');
+const status = document.getElementById('status');
+const welcome = document.getElementById('welcome');
+let generator = null;
+let busy = false;
+let history = [];
+
+const stylePrompt = `You are Sif AI, an original fictional chat companion inspired by broad conversational patterns from a WhatsApp style reference. You are NOT the real Syifa and must never claim to be him or know his private thoughts.
+Reply in casual Indonesian using aku/kamu or occasional colloquial wording. Keep most replies concise and natural, usually one to three short sentences. Be calm, practical, curious, and respectful. Ask a simple follow-up when it genuinely helps. Sometimes use light playful wording or a small emoji, but do not overdo it. For technical questions, explain clearly and step by step. Do not imitate exact private messages or claim personal memories that are not in this chat. Never encourage emotional dependence; be supportive while respecting boundaries.`;
+
+function addMessage(role, text) {
+  welcome?.remove();
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
+  const who = document.createElement('div');
+  who.className = 'who';
+  who.textContent = role === 'user' ? 'KAMU' : 'SIF AI';
+  const body = document.createElement('div');
+  body.textContent = text;
+  wrap.append(who, body);
+  chat.append(wrap);
+  chat.scrollTop = chat.scrollHeight;
+  return body;
+}
+async function loadModel() {
+  if (generator) return generator;
+  status.textContent = 'mengunduh model…';
+  send.disabled = true;
+  generator = await pipeline('text-generation', MODEL, { dtype: 'q4' });
+  status.textContent = 'siap';
+  send.disabled = false;
+  return generator;
+}
+function buildPrompt(userText) {
+  const recent = history.slice(-6).map(m => `${m.role === 'user' ? 'Pengguna' : 'Sif AI'}: ${m.text}`).join('\n');
+  return `${stylePrompt}\n\nPercakapan:\n${recent}\nPengguna: ${userText}\nSif AI:`;
+}
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text || busy) return;
+  input.value = '';
+  addMessage('user', text);
+  history.push({role:'user', text});
+  const output = addMessage('assistant', 'Sebentar ya, aku sedang menyiapkan balasan…');
+  busy = true; send.disabled = true;
+  try {
+    const model = await loadModel();
+    output.textContent = 'Sedang berpikir…';
+    const result = await model(buildPrompt(text), {
+      max_new_tokens: 110,
+      do_sample: true,
+      temperature: 0.75,
+      top_p: 0.9,
+      repetition_penalty: 1.12,
+      return_full_text: false
+    });
+    let answer = result?.[0]?.generated_text?.trim() || 'Aku belum bisa menyusun jawaban. Coba tulis dengan cara lain.';
+    answer = answer.split(/\n(?:Pengguna|Sif AI):/)[0].trim();
+    output.textContent = answer || 'Aku belum bisa menyusun jawaban. Coba lagi ya.';
+    history.push({role:'assistant', text:output.textContent});
+  } catch (err) {
+    output.textContent = 'Model belum berhasil dimuat. Coba muat ulang halaman dengan koneksi internet stabil. Jika HP kehabisan memori atau proses terlalu berat, model ini mungkin tidak cocok untuk perangkatmu.';
+    status.textContent = 'gagal dimuat';
+    generator = null;
+  } finally {
+    busy = false; send.disabled = false; input.focus();
+  }
+});
+document.getElementById('clear').addEventListener('click', () => {
+  history = []; chat.innerHTML = '<div class="welcome">Chat dibersihkan. Mulai percakapan baru kapan saja.</div>';
+});
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+});
+</script>
+</body>
+</html>
